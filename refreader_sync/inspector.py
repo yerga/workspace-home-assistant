@@ -24,6 +24,27 @@ a{color:light-dark(#17644b,#93d9b8)}p{margin:.5rem 0}small,code{overflow-wrap:an
 section{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:.6rem 0;text-align:left}
 td,th{padding:.48rem .6rem;border-bottom:1px solid #82828266;vertical-align:top}
 td:first-child{min-width:13rem}time{white-space:nowrap}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.pdf-storage{border:1px solid light-dark(#d6e0d9,#38453f);border-radius:.65rem;margin:.8rem 0}
+.pdf-storage table{min-width:47rem;table-layout:fixed;margin:0}
+.pdf-storage th{background:light-dark(#edf3ef,#26332e);font-size:.86rem;font-weight:650}
+.pdf-storage td,.pdf-storage th{box-sizing:border-box;padding:.65rem .75rem;vertical-align:middle;border-color:light-dark(#e0e8e2,#38453f)}
+.pdf-storage tr:last-child td{border-bottom:0}
+.pdf-storage tbody tr:hover,.pdf-storage tbody tr:focus-within{background:light-dark(#f4f8f5,#232d28)}
+.pdf-storage td:first-child{min-width:0}
+.pdf-storage th:nth-child(2){width:47%}
+.pdf-storage th:nth-child(3){width:6.4rem}
+.pdf-storage th:nth-child(4){width:5.6rem}
+.pdf-storage th:nth-child(5){width:10.2rem}
+.pdf-storage td:nth-child(4),.pdf-storage th:nth-child(4){text-align:right}
+.pdf-storage td:nth-child(n+4){white-space:nowrap;font-size:.84rem;font-variant-numeric:tabular-nums}
+.pdf-title,.pdf-filename{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pdf-title{font-weight:550}
+.pdf-title a{text-decoration-thickness:1px;text-underline-offset:.15em}
+.pdf-filename{font-size:.8rem;color:light-dark(#4d6056,#b6c5bc)}
+.pdf-state{display:inline-block;border-radius:1rem;padding:.13rem .45rem;font-size:.76rem;font-weight:600;white-space:nowrap}
+.pdf-state.complete{background:light-dark(#e0efe5,#244537);color:light-dark(#245c3d,#b1e0c4)}
+.pdf-state.uploading{background:light-dark(#fff0d2,#473921);color:light-dark(#70500e,#ffda95)}
+@media(max-width:60rem){.pdf-storage th:nth-child(2){width:32%}}
 """
 
 
@@ -40,10 +61,10 @@ def modified(info):
     )
 
 
-def table(headers, rows):
+def table(headers, rows, section=""):
     return (
-        "<section><table><thead><tr>"
-        + "".join(f"<th>{h}</th>" for h in headers)
+        f"<section{section}><table><thead><tr>"
+        + "".join(f'<th scope="col">{h}</th>' for h in headers)
         + "</tr></thead><tbody>"
         + "".join(
             "<tr>" + "".join(f"<td>{v}</td>" for v in row) + "</tr>" for row in rows
@@ -109,11 +130,13 @@ def inventory(db, root, account, params):
         partial = name.endswith(".part")
         title = paper_title(db, account, digest)
         label = title or ("Partial upload" if partial else "Open PDF")
+        document = label if partial else pdf_link(digest, label)
+        state = "uploading" if partial else "complete"
         rows.append(
             (
-                label if partial else pdf_link(digest, label),
-                f"<code>{name}</code>",
-                "Uploading" if partial else "Complete",
+                f'<span class="pdf-title" title="{label}">{document}</span>',
+                f'<code class="pdf-filename" title="{name}">{name}</code>',
+                f'<span class="pdf-state {state}">{state.capitalize()}</span>',
                 size(info.st_size),
                 modified(info),
             )
@@ -146,6 +169,7 @@ def inventory(db, root, account, params):
         table(
             ["Document", "Stored filename (SHA-256)", "State", "On disk", "Modified"],
             rows,
+            ' class="pdf-storage" aria-label="PDF files" tabindex="0"',
         )
         if rows
         else "<p>No files on this page for your Home Assistant account.</p>"

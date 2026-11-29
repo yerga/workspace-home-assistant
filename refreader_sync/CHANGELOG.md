@@ -1,3 +1,8 @@
+## 0.3.1
+
+- Keep PDF titles and stored filenames on one line. Hover to see the full text.
+- Give completed and in-progress uploads distinct status indicators in the storage table.
+
 ## 0.3.0
 
 - Install and update from the shared Workspace Home Assistant app repository.
