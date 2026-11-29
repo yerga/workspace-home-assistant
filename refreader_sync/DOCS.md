@@ -21,3 +21,8 @@ The local and repository apps have different Supervisor identities, hostnames an
 5. Open the repository app’s **Open Web UI** using the same Home Assistant account. Verify the server ID, journal entries and a known PDF. Sync one desktop, then enable the others. Include the repository app in future Home Assistant backups.
 
 If verification fails before new writes, stop the repository app, start the local one and reconfigure the bridge to **Local app**. If new changes have already been written, back up the repository installation before reconciling differences.
+
+
+## Trash
+
+Use current Refreader builds on paired desktops with sync app **0.3.3** or later. Moving a paper to Trash keeps it recoverable. Emptying Trash removes the record from the active sync store on successful sync, retains a minimal deletion marker, and removes files only when no current library reference or Saved item uses them. Existing Home Assistant backup archives keep the data they originally captured.
