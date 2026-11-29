@@ -1,0 +1,11 @@
+# Workspace for Home Assistant
+
+This repository distributes the Workspace Notes Sync app for Home Assistant OS. Use the app to browse and edit notes and tasks through the Home Assistant sidebar and to synchronize Workspace computers through your Home Assistant account.
+
+## Install and update
+
+In **Settings → Apps → App store**, open the **Repositories** menu and add `https://github.com/yerga/workspace-home-assistant`. Install **Workspace Notes Sync**, set its private bridge token, and start the app. Home Assistant builds the app on your machine. For later releases, open the installed app and choose **Update**. Create a backup before updating.
+
+If you already use a manually installed copy, back it up and complete the data migration before switching your computers to the repository installation. The two installations have separate data directories. Desktop sync also requires the matching Workspace bridge integration in Home Assistant Core. Update the bridge separately when a release calls for it.
+
+[Release notes](workspace_notes_sync/CHANGELOG.md)

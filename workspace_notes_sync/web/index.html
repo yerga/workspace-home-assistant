@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Workspace</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" class="icon-definitions"><defs>
+    <symbol id="note-folder-icon" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7Z"/></symbol>
+    <symbol id="note-page-icon" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6"/></symbol>
+  </defs></svg>
+  <header class="app-header">
+    <div class="app-brand"><img src="logo.svg" alt="" width="30" height="30"><strong>Workspace</strong></div>
+    <nav aria-label="Workspace views">
+      <button type="button" data-view="notes" aria-pressed="true">Notes</button>
+      <button type="button" data-view="tasks" aria-pressed="false">Tasks</button>
+    </nav>
+    <div class="connection">
+      <span id="status" role="status">Connecting…</span>
+      <button type="button" id="retry" hidden>Retry save</button>
+      <button type="button" id="refresh">Refresh</button>
+    </div>
+  </header>
+  <main id="content"></main>
+</body>
+</html>
