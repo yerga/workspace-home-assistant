@@ -8,7 +8,7 @@ For a new installation, configure a private bridge token of 32–128 letters, di
 
 Choose **Open Web UI** on the running app. **Show in sidebar** adds a shortcut. **Stored files** shows the physical change database and any active SQLite sidecar files, their sizes and modification times. The database size covers all accounts. Select **changes.sqlite3** to inspect your account’s sync journal. Select a sequence to see its stored event. The service stores a change journal on the server and each desktop builds its own library database from it.
 
-**PDF storage** lists the physical files in your account’s directory, including files uploaded before their reference arrived. Select a completed PDF to open it. Its stored filename is its SHA-256 digest. A filename ending in `.part` is a resumable upload. A journal entry showing **Missing on disk** refers to a PDF that the server cannot find. The viewer only reads data and lists 50 files or events per page. Refresh the page to see new uploads.
+**PDF storage** lists the physical files in your account’s directory, including files uploaded before their reference arrived. Use **Search PDF titles** to match words or parts of words anywhere in a title. Search ignores case and checks the full inventory. Select a completed PDF to open it. Its stored filename is its SHA-256 digest. A filename ending in `.part` is a resumable upload. A journal entry showing **Missing on disk** refers to a PDF that the server cannot find. The viewer only reads data and lists 50 files or events per page. Refresh the page to see new uploads.
 
 ## Switch an existing local installation
 

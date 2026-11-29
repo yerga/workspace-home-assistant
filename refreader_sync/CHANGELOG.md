@@ -1,3 +1,7 @@
+## 0.3.2
+
+- Search PDF titles across all stored files for the signed-in account.
+
 ## 0.3.1
 
 - Keep PDF titles and stored filenames on one line. Hover to see the full text.

@@ -12,11 +12,13 @@ import re
 import shutil
 import sqlite3
 import stat
-from urllib.parse import parse_qs, urlsplit
+from unicodedata import normalize
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 SUPERVISOR = "172.30.32.2"
 BLOB = re.compile(r"[0-9a-f]{64}(?:\.part)?")
 PAGE = 50
+SEARCH_LIMIT = 160
 STYLE = """
 :root{color-scheme:light dark;font:15px/1.45 system-ui,sans-serif}body{margin:auto;max-width:78rem;padding:1.2rem}
 header,nav{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}h1{margin:.3rem 0}h2{margin:1.4rem 0 .3rem}
@@ -44,6 +46,11 @@ td:first-child{min-width:13rem}time{white-space:nowrap}pre{white-space:pre-wrap;
 .pdf-state{display:inline-block;border-radius:1rem;padding:.13rem .45rem;font-size:.76rem;font-weight:600;white-space:nowrap}
 .pdf-state.complete{background:light-dark(#e0efe5,#244537);color:light-dark(#245c3d,#b1e0c4)}
 .pdf-state.uploading{background:light-dark(#fff0d2,#473921);color:light-dark(#70500e,#ffda95)}
+.pdf-search{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.8rem 0}
+.pdf-search input,.pdf-search button{font:inherit;padding:.45rem .65rem;border:1px solid light-dark(#b9c8bf,#57655d);border-radius:.35rem}
+.pdf-search input{flex:1 1 12rem;max-width:25rem;min-width:0;background:light-dark(#fff,#212b26);color:inherit}
+.pdf-search button{cursor:pointer;background:light-dark(#edf3ef,#26332e);color:inherit}
+.pdf-search button:hover{background:light-dark(#e0efe5,#244537)}
 @media(max-width:60rem){.pdf-storage th:nth-child(2){width:32%}}
 """
 
@@ -99,7 +106,34 @@ def paper_title(db, account, digest):
         FROM events WHERE account=? AND json_extract(body,'$.new.pdf')=? ORDER BY sequence DESC LIMIT 1""",
         (account, digest),
     ).fetchone()
-    return escape(str(row[0])) if row and row[0] else ""
+    return str(row[0]) if row and row[0] else ""
+
+
+def stored_files(db, folder, account, after, terms):
+    if not folder.is_dir():
+        return []
+    with os.scandir(folder) as entries:
+        files = (
+            entry.name
+            for entry in entries
+            if entry.name > after
+            and BLOB.fullmatch(entry.name)
+            and entry.is_file(follow_symlinks=False)
+        )
+        if not terms:
+            return [
+                (name, paper_title(db, account, name[:64]))
+                for name in nsmallest(PAGE + 1, files)
+            ]
+
+        def matching_titles():
+            for name in files:
+                title = paper_title(db, account, name[:64])
+                folded = normalize("NFKC", title).casefold()
+                if all(term in folded for term in terms):
+                    yield name, title
+
+        return nsmallest(PAGE + 1, matching_titles())
 
 
 def inventory(db, root, account, params):
@@ -107,29 +141,20 @@ def inventory(db, root, account, params):
     after = params.get("after", [""])[0]
     if after and not BLOB.fullmatch(after):
         raise ValueError
-    names = []
-    if folder.is_dir():
-        with os.scandir(folder) as entries:
-            names = nsmallest(
-                PAGE + 1,
-                (
-                    e.name
-                    for e in entries
-                    if e.name > after
-                    and BLOB.fullmatch(e.name)
-                    and e.is_file(follow_symlinks=False)
-                ),
-            )
+    query = params.get("q", [""])[0].strip()[:SEARCH_LIMIT]
+    terms = normalize("NFKC", query).casefold().split()
+    files = stored_files(db, folder, account, after, terms)
     rows = []
-    for name in names[:PAGE]:
+    for name, title in files[:PAGE]:
         try:
             info = (folder / name).lstat()
         except FileNotFoundError:  # A partial upload may have just completed.
             continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
         digest = name[:64]
         partial = name.endswith(".part")
-        title = paper_title(db, account, digest)
-        label = title or ("Partial upload" if partial else "Open PDF")
+        label = escape(title) if title else ("Partial upload" if partial else "Open PDF")
         document = label if partial else pdf_link(digest, label)
         state = "uploading" if partial else "complete"
         rows.append(
@@ -164,7 +189,15 @@ def inventory(db, root, account, params):
         "<h2>Database files</h2><p>The shared database contains the sync journal. Open it to inspect your changes.</p>"
         + table(["File", "On disk", "Modified"], db_rows)
     )
-    result += f"<p><small>Server ID <code>{escape(identity)}</code></small></p><h2>PDF storage</h2><p><small>/data/library/files/<code>{account}</code>/</small></p>"
+    result += (
+        f'<p><small>Server ID <code>{escape(identity)}</code></small></p>'
+        f'<h2 id="pdf-storage">PDF storage</h2><p><small>/data/library/files/<code>{account}</code>/</small></p>'
+        '<form class="pdf-search" role="search" method="get" action="./#pdf-storage">'
+        f'<input type="search" name="q" aria-label="Search PDF titles" placeholder="Search PDF titles" maxlength="{SEARCH_LIMIT}" value="{escape(query)}">'
+        '<button type="submit">Search</button>'
+        + ('<a href="./#pdf-storage">Clear</a>' if terms else "")
+        + "</form>"
+    )
     result += (
         table(
             ["Document", "Stored filename (SHA-256)", "State", "On disk", "Modified"],
@@ -172,10 +205,16 @@ def inventory(db, root, account, params):
             ' class="pdf-storage" aria-label="PDF files" tabindex="0"',
         )
         if rows
-        else "<p>No files on this page for your Home Assistant account.</p>"
+        else (
+            "<p>No matching PDF titles on this page.</p>"
+            if terms else "<p>No files on this page for your Home Assistant account.</p>"
+        )
     )
-    if len(names) > PAGE:
-        result += f'<a href="?after={names[PAGE - 1]}">Next files →</a>'
+    if len(files) > PAGE:
+        page = {"after": files[PAGE - 1][0]}
+        if terms:
+            page["q"] = query
+        result += f'<a href="?{escape(urlencode(page))}#pdf-storage">Next files →</a>'
     return result
 
 
@@ -275,10 +314,12 @@ class Inspector(BaseHTTPRequestHandler):
                     self.headers_for("application/pdf", info.st_size, digest)
                     shutil.copyfileobj(stream, self.wfile, 256 * 1024)
             elif route.path == "/":
-                body = render(
-                    self.server.root, account, parse_qs(route.query, max_num_fields=4)
+                params = parse_qs(route.query, max_num_fields=4)
+                body = render(self.server.root, account, params)
+                self.headers_for(
+                    "text/html; charset=utf-8", len(body),
+                    allow_search="event" not in params and params.get("view") != ["journal"],
                 )
-                self.headers_for("text/html; charset=utf-8", len(body))
                 self.wfile.write(body)
             else:
                 self.send_error(404)
@@ -291,7 +332,7 @@ class Inspector(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error):
             self.send_error(503, "Storage temporarily unavailable")
 
-    def headers_for(self, media, length, digest=None):
+    def headers_for(self, media, length, digest=None, *, allow_search=False):
         self.send_response(200)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(length))
@@ -301,8 +342,9 @@ class Inspector(BaseHTTPRequestHandler):
         if digest:
             self.send_header("Content-Disposition", f'inline; filename="{digest}.pdf"')
         else:
+            form_action = "'self'" if allow_search else "'none'"
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+                f"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action {form_action}",
             )
         self.end_headers()
