@@ -1,5 +1,10 @@
 # Releases
 
+## 0.9.2
+
+- Show the Workspace icon and wordmark in the Home Assistant app screens.
+- Use the native sidebar icon that matches the Workspace pane layout.
+
 ## 0.9.1
 
 - Adds an optional one-time import from a standalone Workspace SQLite backup when moving from a local installation. The app reads only its own configuration folder and refuses to replace an existing library.

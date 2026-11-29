@@ -1,5 +1,5 @@
 name: Workspace Notes Sync
-version: "0.9.1"
+version: "0.9.2"
 slug: workspace_notes_sync
 description: Open Workspace notes and tasks in Home Assistant and synchronize them across computers.
 arch:
@@ -12,7 +12,7 @@ init: false
 ingress: true
 ingress_port: 8099
 panel_title: Workspace
-panel_icon: mdi:notebook-sync-outline
+panel_icon: mdi:page-layout-sidebar-left
 map:
   - type: addon_config
     read_only: true
