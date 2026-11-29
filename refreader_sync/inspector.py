@@ -1,0 +1,284 @@
+"""Account-scoped, read-only storage inspector served through Supervisor ingress."""
+
+from contextlib import closing
+from datetime import datetime, timezone
+from hashlib import sha256
+from heapq import nsmallest
+from html import escape
+from http.server import BaseHTTPRequestHandler
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import stat
+from urllib.parse import parse_qs, urlsplit
+
+SUPERVISOR = "172.30.32.2"
+BLOB = re.compile(r"[0-9a-f]{64}(?:\.part)?")
+PAGE = 50
+STYLE = """
+:root{color-scheme:light dark;font:15px/1.45 system-ui,sans-serif}body{margin:auto;max-width:78rem;padding:1.2rem}
+header,nav{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}h1{margin:.3rem 0}h2{margin:1.4rem 0 .3rem}
+a{color:light-dark(#17644b,#93d9b8)}p{margin:.5rem 0}small,code{overflow-wrap:anywhere}
+section{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:.6rem 0;text-align:left}
+td,th{padding:.48rem .6rem;border-bottom:1px solid #82828266;vertical-align:top}
+td:first-child{min-width:13rem}time{white-space:nowrap}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+"""
+
+
+def size(n):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n:,} B" if unit == "B" else f"{n:,.1f} {unit}"
+        n /= 1024
+
+
+def modified(info):
+    return datetime.fromtimestamp(info.st_mtime, timezone.utc).strftime(
+        "%Y-%m-%d %H:%M UTC"
+    )
+
+
+def table(headers, rows):
+    return (
+        "<section><table><thead><tr>"
+        + "".join(f"<th>{h}</th>" for h in headers)
+        + "</tr></thead><tbody>"
+        + "".join(
+            "<tr>" + "".join(f"<td>{v}</td>" for v in row) + "</tr>" for row in rows
+        )
+        + "</tbody></table></section>"
+    )
+
+
+def blob_dir(root, account):
+    files = root / "files"
+    folder = files / account
+    if files.is_symlink() or folder.is_symlink():
+        raise FileNotFoundError
+    return folder
+
+
+def has_blob(folder, name):
+    try:
+        return stat.S_ISREG((folder / name).lstat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def pdf_link(name, label):
+    return f'<a href="pdf/{name}">{label}</a>'
+
+
+def paper_title(db, account, digest):
+    row = db.execute(
+        """SELECT coalesce(json_extract(body,'$.new.title'),
+        CASE WHEN json_valid(json_extract(body,'$.new.draft')) THEN json_extract(json_extract(body,'$.new.draft'),'$.title') END)
+        FROM events WHERE account=? AND json_extract(body,'$.new.pdf')=? ORDER BY sequence DESC LIMIT 1""",
+        (account, digest),
+    ).fetchone()
+    return escape(str(row[0])) if row and row[0] else ""
+
+
+def inventory(db, root, account, params):
+    folder = blob_dir(root, account)
+    after = params.get("after", [""])[0]
+    if after and not BLOB.fullmatch(after):
+        raise ValueError
+    names = []
+    if folder.is_dir():
+        with os.scandir(folder) as entries:
+            names = nsmallest(
+                PAGE + 1,
+                (
+                    e.name
+                    for e in entries
+                    if e.name > after
+                    and BLOB.fullmatch(e.name)
+                    and e.is_file(follow_symlinks=False)
+                ),
+            )
+    rows = []
+    for name in names[:PAGE]:
+        try:
+            info = (folder / name).lstat()
+        except FileNotFoundError:  # A partial upload may have just completed.
+            continue
+        digest = name[:64]
+        partial = name.endswith(".part")
+        title = paper_title(db, account, digest)
+        label = title or ("Partial upload" if partial else "Open PDF")
+        rows.append(
+            (
+                label if partial else pdf_link(digest, label),
+                f"<code>{name}</code>",
+                "Uploading" if partial else "Complete",
+                size(info.st_size),
+                modified(info),
+            )
+        )
+    identity = db.execute("SELECT id FROM server").fetchone()[0]
+    db_rows = []
+    for name in (
+        "changes.sqlite3",
+        "changes.sqlite3-wal",
+        "changes.sqlite3-shm",
+        "changes.sqlite3-journal",
+    ):
+        try:
+            info = (root / name).lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            label = (
+                '<a href="?view=journal">changes.sqlite3</a>'
+                if name == "changes.sqlite3"
+                else name
+            )
+            db_rows.append((label, size(info.st_size), modified(info)))
+    result = (
+        "<h2>Database files</h2><p>The shared database contains the sync journal. Open it to inspect your changes.</p>"
+        + table(["File", "On disk", "Modified"], db_rows)
+    )
+    result += f"<p><small>Server ID <code>{escape(identity)}</code></small></p><h2>PDF storage</h2><p><small>/data/library/files/<code>{account}</code>/</small></p>"
+    result += (
+        table(
+            ["Document", "Stored filename (SHA-256)", "State", "On disk", "Modified"],
+            rows,
+        )
+        if rows
+        else "<p>No files on this page for your Home Assistant account.</p>"
+    )
+    if len(names) > PAGE:
+        result += f'<a href="?after={names[PAGE - 1]}">Next files →</a>'
+    return result
+
+
+def journal(db, root, account, params):
+    before = int(params.get("before", [str(2**63 - 1)])[0])
+    if not 0 < before <= 2**63 - 1:
+        raise ValueError
+    folder = blob_dir(root, account)
+    records = db.execute(
+        """SELECT sequence,json_extract(body,'$.table'),json_extract(body,'$.key'),
+        json_type(body,'$.new'),json_extract(body,'$.new.pdf') FROM events
+        WHERE account=? AND sequence<? ORDER BY sequence DESC LIMIT ?""",
+        (account, before, PAGE + 1),
+    ).fetchall()
+    rows = []
+    for seq, entity, key, kind, digest in records[:PAGE]:
+        file = "—"
+        if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+            file = (
+                pdf_link(digest, "Open PDF")
+                if has_blob(folder, digest)
+                else "Missing on disk"
+            )
+        rows.append(
+            (
+                f'<a href="?event={seq}">{seq}</a>',
+                escape(str(entity)),
+                escape(str(key)),
+                "Deletion" if kind in (None, "null") else "Saved",
+                file,
+            )
+        )
+    result = "<h2>Sync journal</h2><p>Newest changes for your account. Select a sequence to inspect the stored event.</p>"
+    result += (
+        table(["Sequence", "Record type", "Record key", "Change", "Attachment"], rows)
+        if rows
+        else "<p>No journal entries on this page.</p>"
+    )
+    if len(records) > PAGE:
+        result += f'<a href="?view=journal&amp;before={records[PAGE - 1][0]}">Older changes →</a>'
+    return result
+
+
+def render(root, account, params):
+    with closing(
+        sqlite3.connect(
+            (root / "changes.sqlite3").as_uri() + "?mode=ro", uri=True, timeout=2
+        )
+    ) as db:
+        if "event" in params:
+            seq = int(params["event"][0])
+            if not 0 < seq <= 2**63 - 1:
+                raise ValueError
+            row = db.execute(
+                "SELECT body FROM events WHERE account=? AND sequence=?", (account, seq)
+            ).fetchone()
+            if not row:
+                raise FileNotFoundError
+            content = f"<h2>Journal event {seq}</h2><pre>{escape(row[0])}</pre>"
+        elif params.get("view") == ["journal"]:
+            content = journal(db, root, account, params)
+        else:
+            content = inventory(db, root, account, params)
+    return (
+        f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Refreader storage</title><style>{STYLE}</style>'
+        '<header><h1>Refreader storage</h1><small>Read-only</small></header><nav aria-label="Storage"><a href="./">Stored files</a><a href="?view=journal">Sync journal</a></nav>'
+        + content
+        + "</html>"
+    ).encode()
+
+
+class Inspector(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        user = self.headers.get("X-Remote-User-Id", "")
+        if self.client_address[0] != SUPERVISOR or not user or len(user) > 128:
+            self.send_error(403)
+            return
+        account = sha256(user.encode()).hexdigest()
+        route = urlsplit(self.path)
+        try:
+            match = re.fullmatch(r"/pdf/([0-9a-f]{64})", route.path)
+            if match:
+                digest = match[1]
+                folder = blob_dir(self.server.root, account)
+                with os.fdopen(
+                    os.open(
+                        folder / digest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                    ),
+                    "rb",
+                ) as stream:
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode):
+                        raise FileNotFoundError
+                    self.headers_for("application/pdf", info.st_size, digest)
+                    shutil.copyfileobj(stream, self.wfile, 256 * 1024)
+            elif route.path == "/":
+                body = render(
+                    self.server.root, account, parse_qs(route.query, max_num_fields=4)
+                )
+                self.headers_for("text/html; charset=utf-8", len(body))
+                self.wfile.write(body)
+            else:
+                self.send_error(404)
+        except (FileNotFoundError, IsADirectoryError):
+            self.send_error(404)
+        except ValueError:
+            self.send_error(400)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (OSError, sqlite3.Error):
+            self.send_error(503, "Storage temporarily unavailable")
+
+    def headers_for(self, media, length, digest=None):
+        self.send_response(200)
+        self.send_header("Content-Type", media)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if digest:
+            self.send_header("Content-Disposition", f'inline; filename="{digest}.pdf"')
+        else:
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+            )
+        self.end_headers()

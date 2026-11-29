@@ -1,0 +1,12 @@
+{
+  "domain": "refreader",
+  "name": "Refreader library sync",
+  "version": "0.2.0",
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "codeowners": [],
+  "iot_class": "local_polling",
+  "documentation": "https://github.com/yerga/workspace-home-assistant/tree/main/refreader_sync"
+}

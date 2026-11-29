@@ -1,6 +1,8 @@
-# Workspace for Home Assistant
+# Workspace and Refreader for Home Assistant
 
 This repository distributes the Workspace Notes Sync app for Home Assistant OS. Use the app to browse and edit notes and tasks through the Home Assistant sidebar and to synchronize Workspace computers through your Home Assistant account.
+
+**Refreader library sync** synchronizes references and PDFs, includes them in Home Assistant backups, and provides a read-only file and sync journal viewer. For installation, updates and moving an existing local library, see the [Refreader setup guide](refreader_sync/DOCS.md).
 
 ## Install and update
 

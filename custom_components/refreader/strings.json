@@ -1,0 +1,30 @@
+{
+  "title": "Refreader library sync",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect the Refreader app",
+        "description": "Enter the private bridge token from the Refreader Home Assistant app settings.",
+        "data": {
+          "bridge_token": "Bridge token",
+          "installation": "App installation"
+        }
+      },
+      "reconfigure": {
+        "title": "Choose the Refreader app",
+        "description": "Select the app containing your sync library. Leave the token blank to reuse the current token.",
+        "data": {
+          "bridge_token": "Bridge token",
+          "installation": "App installation"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Use the app’s 32–128 character token.",
+      "cannot_connect": "Could not contact this Refreader app. Check that the selected installation is running."
+    },
+    "abort": {
+      "single_instance_allowed": "Refreader is already configured."
+    }
+  }
+}
