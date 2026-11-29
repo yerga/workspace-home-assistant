@@ -3,7 +3,7 @@ import argparse
 import base64
 import binascii
 import zlib
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import shutil
+import stat
+import tempfile
 import threading
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -435,22 +438,102 @@ def validate_snapshot(notes, assets):
     return by_id, manifest
 
 
+STORE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS snapshots (user TEXT PRIMARY KEY, revision INTEGER NOT NULL, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS history (user TEXT NOT NULL, revision INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user,revision));
+CREATE TABLE IF NOT EXISTS mutations (user TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(user,id));
+CREATE TABLE IF NOT EXISTS assets (user TEXT NOT NULL, id TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, offset INTEGER NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(user,id));
+CREATE TABLE IF NOT EXISTS chunks (user TEXT NOT NULL, asset TEXT NOT NULL, offset INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user,asset,offset));
+CREATE TABLE IF NOT EXISTS task_snapshots (user TEXT PRIMARY KEY, revision INTEGER NOT NULL, data BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS task_history (user TEXT NOT NULL, revision INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user,revision));
+CREATE TABLE IF NOT EXISTS task_mutations (user TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(user,id));
+"""
+
+MIGRATION_MARKER = 'first_start_import_server_id'
+
+
+def _schema_objects(db):
+    # Include SQL definitions, indexes, and object types. Reject triggers,
+    # views, virtual tables or altered constraints before inspecting any rows.
+    return db.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name"
+    ).fetchall()
+
+
+def _has_sidecars(path):
+    return any(os.path.lexists(str(path) + suffix) for suffix in ('-wal', '-shm', '-journal'))
+
+
+def _sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def import_database(data, source):
+    """One-time, offline import. Never merge into or overwrite another store."""
+    target = data / 'notes-sync.sqlite3'
+    if os.path.lexists(target):
+        # The marker is committed in the staged DB before publication, so a
+        # restart after publishing needs neither the switch nor the source file.
+        if target.is_file() and not target.is_symlink():
+            with closing(sqlite3.connect(target.as_uri() + '?mode=ro', uri=True)) as db:
+                db.execute('PRAGMA trusted_schema=OFF')
+                installed = db.execute(
+                    "SELECT 1 FROM metadata a JOIN metadata b ON a.value=b.value "
+                    "WHERE a.key=? AND b.key='server_id'", (MIGRATION_MARKER,)
+                ).fetchone()
+                if installed:
+                    return False
+        raise ValueError('Import requires a new installation. Existing Workspace data was kept.')
+    if _has_sidecars(target):
+        raise ValueError('Existing Workspace database sidecars were found. Import stopped.')
+    if _has_sidecars(source):
+        raise ValueError('Use an offline SQLite backup without WAL, SHM or journal sidecars.')
+    # Keep staging on the same filesystem as the destination. Writes happen
+    # only inside this private directory until an atomic, non-replacing link.
+    with tempfile.TemporaryDirectory(prefix='.workspace-import-', dir=data) as temporary:
+        staged = Path(temporary) / 'staged.sqlite3'
+        fd = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as input_file, staged.open('xb') as output_file:
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError('The migration source must be a regular SQLite file.')
+            shutil.copyfileobj(input_file, output_file, length=1024 * 1024)
+            after = os.fstat(fd)
+            if ((before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
+                    or _has_sidecars(source)):
+                raise ValueError('The migration file changed during import. Export an offline backup.')
+        with closing(sqlite3.connect(':memory:')) as expected, closing(sqlite3.connect(staged)) as db:
+            db.execute('PRAGMA trusted_schema=OFF')
+            expected.executescript(STORE_SCHEMA)
+            if _schema_objects(db) != _schema_objects(expected):
+                raise ValueError('The backup does not have the complete Workspace database schema.')
+            row = db.execute("SELECT value FROM metadata WHERE key='server_id'").fetchone()
+            if not row or not isinstance(row[0], str) or str(UUID(row[0])) != row[0]:
+                raise ValueError('The Workspace backup has no valid server identity.')
+            if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                raise ValueError('The Workspace backup failed its SQLite integrity check.')
+            if db.execute('PRAGMA journal_mode=DELETE').fetchone() != ('delete',):
+                raise ValueError('Could not finalize the staged SQLite backup.')
+            db.execute('INSERT OR REPLACE INTO metadata VALUES (?,?)', (MIGRATION_MARKER, row[0]))
+            db.commit()
+        with staged.open('rb') as complete:
+            os.fsync(complete.fileno())
+        os.link(staged, target)
+        _sync_directory(data)
+    return True
+
+
 class Store:
     def __init__(self, path):
         self.path = str(path)
         with self.connect() as db:
-            db.executescript("""
-                PRAGMA journal_mode=WAL;
-                CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS snapshots (user TEXT PRIMARY KEY, revision INTEGER NOT NULL, data BLOB NOT NULL);
-                CREATE TABLE IF NOT EXISTS history (user TEXT NOT NULL, revision INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user,revision));
-                CREATE TABLE IF NOT EXISTS mutations (user TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(user,id));
-                CREATE TABLE IF NOT EXISTS assets (user TEXT NOT NULL, id TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, offset INTEGER NOT NULL, complete INTEGER NOT NULL, PRIMARY KEY(user,id));
-                CREATE TABLE IF NOT EXISTS chunks (user TEXT NOT NULL, asset TEXT NOT NULL, offset INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user,asset,offset));
-                CREATE TABLE IF NOT EXISTS task_snapshots (user TEXT PRIMARY KEY, revision INTEGER NOT NULL, data BLOB NOT NULL);
-                CREATE TABLE IF NOT EXISTS task_history (user TEXT NOT NULL, revision INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user,revision));
-                CREATE TABLE IF NOT EXISTS task_mutations (user TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(user,id));
-            """)
+            db.execute('PRAGMA journal_mode=WAL')
+            db.executescript(STORE_SCHEMA)
             db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?)',('server_id',str(uuid4())))
             self.server_id=db.execute('SELECT value FROM metadata WHERE key=?',('server_id',)).fetchone()[0]
 
@@ -801,6 +884,12 @@ def main():
     server.daemon_threads = True
     server.local = args.local
     server.bridge_token = token
+    if options.get('import_existing_database') is True:
+        try:
+            if import_database(data.resolve(), Path('/config/workspace-migration.sqlite3')):
+                print('Workspace database migration completed. Verify the library and turn off import_existing_database.', flush=True)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            raise SystemExit(f'Workspace database migration stopped: {error}') from error
     server.store = Store(data / 'notes-sync.sqlite3')
     print('Workspace notes sync started', flush=True)
     server.serve_forever()

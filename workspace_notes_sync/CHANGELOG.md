@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.1
+
+- Adds an optional one-time import from a standalone Workspace SQLite backup when moving from a local installation. The app reads only its own configuration folder and refuses to replace an existing library.
+- Existing repository installations can update through Home Assistant. The import option is off by default.
+- Compatible with bridge version 0.3.0.
+
 ## 0.9.0
 
 - Open Notes or Tasks without downloading the other library first.
