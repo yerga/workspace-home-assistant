@@ -1,5 +1,9 @@
 # Releases
 
+## 0.9.4
+
+- Return an authentication error for malformed bridge credentials.
+
 ## 0.9.3
 
 - Accept and edit Workspace task schedules that repeat every several months or years.

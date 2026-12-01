@@ -821,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
                 if method != 'POST':
                     raise ApiError(405, 'method_not_allowed', 'Use POST')
                 supplied = self.headers.get('Authorization', '')
-                if not self.server.bridge_token or not hmac.compare_digest(supplied, 'Bearer ' + self.server.bridge_token):
+                if not self.server.bridge_token or not hmac.compare_digest(supplied.encode('utf-8'), ('Bearer ' + self.server.bridge_token).encode('utf-8')):
                     raise ApiError(401, 'unauthorized', 'Bridge authentication required')
                 fields = self.body()
                 user, action = fields.pop('user_id', None), fields.pop('action', None)
