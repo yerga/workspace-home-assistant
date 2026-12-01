@@ -232,7 +232,7 @@ def validate_tasks(records):
         reject('Tasks record limit exceeded')
     for collection, fields in TASK_COLLECTIONS.items():
         required = fields | RECORD_FIELDS
-        optional = {'parentId', 'pinned'} if collection == 'projects' else {'labels'} if collection == 'tasks' else set()
+        optional = {'parentId', 'pinned'} if collection == 'projects' else {'labels', 'estimateMinutes', 'plannedStart', 'plannedMinutes'} if collection == 'tasks' else set()
         for row in records[collection]:
             if not isinstance(row, dict) or not required <= row.keys() or row.keys() - required - optional:
                 reject('Invalid Tasks record fields')
@@ -264,6 +264,16 @@ def validate_tasks(records):
                 labels = row.get('labels', [])
                 if not isinstance(labels, list) or len(labels) > 40 or any(not isinstance(x, str) or not x.strip() or x != x.strip() or len(x) > 64 for x in labels) or len(set(labels)) != len(labels):
                     reject('Invalid task labels')
+                estimate = row.get('estimateMinutes')
+                if estimate is not None and integer(estimate, 1440) < 1:
+                    reject('Invalid task estimate')
+                start, duration = row.get('plannedStart'), row.get('plannedMinutes')
+                if start is not None or duration is not None:
+                    if not isinstance(start, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z', start):
+                        reject('Invalid task block start')
+                    personal_date(start, zoned=True)
+                    if integer(duration, 1440) < 1:
+                        reject('Invalid task block duration')
                 if integer(row['priority'], 4) < 1:
                     reject('Invalid task priority')
                 for key, pattern in (('date', r'\d{4}-\d{2}-\d{2}'), ('time', r'\d{2}:\d{2}')):
@@ -608,7 +618,7 @@ class Store:
         kinds = TASK_COLLECTIONS if area == "tasks" else PERSONAL_FIELDS[area]
         row = db.execute('SELECT revision,data FROM task_snapshots WHERE user=?', (owner,)).fetchone()
         records = json.loads(zlib.decompress(row['data'])) if row else {kind: [] for kind in kinds}
-        return dict(self.identity(user), task_version=1, project_hierarchy=True, task_planning=True,
+        return dict(self.identity(user), task_version=1, project_hierarchy=True, task_planning=True, task_time_blocks=True,
                     revision=row['revision'] if row else 0, records=records)
 
     def execute_tasks(self, user, action, fields):

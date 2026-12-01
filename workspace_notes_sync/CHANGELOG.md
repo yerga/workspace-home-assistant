@@ -1,5 +1,10 @@
 # Releases
 
+## 0.9.5
+
+- Synchronize task duration estimates and scheduled focus blocks between Workspace computers.
+- Set or clear a duration estimate when editing tasks in Home Assistant.
+
 ## 0.9.4
 
 - Return an authentication error for malformed bridge credentials.
