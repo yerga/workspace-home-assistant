@@ -1,5 +1,9 @@
 # Releases
 
+## 0.9.6
+
+- Synchronize note content containing links to Workspace tasks and notes. Follow note links directly in the web reader.
+
 ## 0.9.5
 
 - Synchronize task duration estimates and scheduled focus blocks between Workspace computers.

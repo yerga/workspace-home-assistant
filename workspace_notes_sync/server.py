@@ -425,7 +425,11 @@ def validate_snapshot(notes, assets):
                 if not isinstance(mark,dict) or not isinstance(mark.get('type'),str): reject('Invalid document mark')
                 if mark['type']=='link':
                     href=mark.get('attrs',{}).get('href') if isinstance(mark.get('attrs',{}),dict) else None
-                    if not isinstance(href,str) or not re.match(r'^(https?://|mailto:|workspace:note/)',href,re.I) or re.search(r'[\x00-\x1f]',href): reject('Invalid document link')
+                    if not isinstance(href,str) or re.search(r'[\x00-\x1f]',href):
+                        reject('Invalid document link')
+                    if not (re.match(r'^(https?://|mailto:|workspace:note/)',href,re.I)
+                            or re.fullmatch(r'workspace://(?:task|note)/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',href,re.I)):
+                        reject('Invalid document link')
             stack.extend((child,depth+1,kind) for child in children)
     if not refs <= set(manifest):
         reject('Every note asset must be included in the manifest')

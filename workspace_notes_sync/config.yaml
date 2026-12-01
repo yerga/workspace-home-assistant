@@ -1,5 +1,5 @@
 name: Workspace Notes Sync
-version: "0.9.5"
+version: "0.9.6"
 slug: workspace_notes_sync
 description: Open Workspace notes and tasks in Home Assistant and synchronize them across computers.
 arch:
