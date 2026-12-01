@@ -1,5 +1,10 @@
 # Releases
 
+## 0.9.3
+
+- Accept and edit Workspace task schedules that repeat every several months or years.
+- Update overdue task colors when their scheduled time passes.
+
 ## 0.9.2
 
 - Show the Workspace icon and wordmark in the Home Assistant app screens.

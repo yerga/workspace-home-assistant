@@ -271,10 +271,11 @@ def validate_tasks(records):
                         reject('Invalid task schedule')
                 rule = row['recurrence']
                 if rule is not None and (
-                    not isinstance(rule, dict) or not {'mode', 'intervalDays'} <= rule.keys() or rule.keys() - {'mode', 'intervalDays', 'pattern', 'monthDay', 'until'}
+                    not isinstance(rule, dict) or not {'mode', 'intervalDays'} <= rule.keys() or rule.keys() - {'mode', 'intervalDays', 'pattern', 'monthDay', 'intervalMonths', 'until'}
                     or rule.get('pattern') not in (None, 'weekdays', 'monthly')
                     or (rule.get('pattern') and rule.get('mode') != 'fixed')
                     or (rule.get('pattern') == 'monthly' and integer(rule.get('monthDay'), 31) < 1)
+                    or ('intervalMonths' in rule and (rule.get('pattern') != 'monthly' or integer(rule['intervalMonths'], 120) < 1))
                     or ('until' in rule and (not isinstance(rule['until'], str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', rule['until'])))
                     or rule['mode'] not in ('fixed', 'completion') or integer(rule['intervalDays'], 3650) < 1
                     or row['date'] is None or row['parentId'] is not None
