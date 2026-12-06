@@ -39,7 +39,7 @@ NOTE_BACKGROUND_BLOCKS = ('paragraph', 'heading', 'toggleHeadingTitle', 'codeBlo
 NOTE_COLUMN_BLOCKS = (
     'paragraph', 'heading', 'blockquote', 'codeBlock', 'horizontalRule',
     'bulletList', 'orderedList', 'taskList', 'toggleHeading', 'table',
-    'image', 'attachment', 'noteBookmark', 'noteSubpage', 'noteColumns',
+    'image', 'attachment', 'noteBookmark', 'liveTaskView', 'livePageView', 'noteSubpage', 'noteColumns',
 )
 BROWSER_READS = {'/api/read': 'read', '/api/state': 'read', '/api/ping': 'ping', '/api/tasks/read': 'tasks_read'}
 BROWSER_WRITES = {'/api/write': 'write', '/api/tasks/write': 'tasks_write'}

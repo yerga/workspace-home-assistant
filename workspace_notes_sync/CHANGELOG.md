@@ -1,5 +1,10 @@
 # Releases
 
+## 0.9.7
+
+- Open Workspace on Today in Tasks. Notes remain available from the navigation.
+- Preserve embedded task and page views when editing a synchronized note.
+
 ## 0.9.6
 
 - Synchronize note content containing links to Workspace tasks and notes. Follow note links directly in the web reader.
