@@ -78,7 +78,7 @@ def import_backup(archive, root):
             if len(ids) != 1 or str(uuid.UUID(ids[0][0])) != ids[0][0]:
                 raise ValueError("Missing sync server identity.")
             for account, digest in db.execute(
-                "SELECT DISTINCT account,json_extract(body,'$.new.pdf') FROM events WHERE json_extract(body,'$.new.pdf')<>''"
+                "SELECT DISTINCT account,coalesce(json_extract(body,'$.new.pdf'),json_extract(body,'$.new.digest')) FROM events WHERE coalesce(json_extract(body,'$.new.pdf'),json_extract(body,'$.new.digest'))<>''"
             ):
                 if (
                     not all(

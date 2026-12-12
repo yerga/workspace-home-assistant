@@ -12,7 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 CHUNK = 192 * 1024
-TABLES = {"saved_items", "question_watches", "papers", "folders", "membership", "tags", "comments", "reader_annotations",
+RESEARCH = {"supplements","figure_clips","literature_alerts","alert_hits","notebook_entries"}
+TABLES = RESEARCH | {"saved_items", "question_watches", "papers", "folders", "membership", "tags", "comments", "reader_annotations",
           "reading_positions", "reading_history", "reader_layout", "capture_sources", "doi_hints", "review_drafts"}
 
 
@@ -27,6 +28,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS events(sequence INTEGER PRIMARY KEY, account TEXT, mutation TEXT,
                 body TEXT, UNIQUE(account,mutation));
             CREATE INDEX IF NOT EXISTS account_pdf ON events(account,json_extract(body,'$.new.pdf'),sequence DESC) WHERE json_extract(body,'$.new.pdf') IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS stored_digest ON events(account,coalesce(json_extract(body,'$.new.pdf'),json_extract(body,'$.new.digest')),sequence DESC);
+            CREATE INDEX IF NOT EXISTS feed_sequence ON events(account,CASE WHEN json_extract(body,'$.table') IN ('supplements','figure_clips','literature_alerts','alert_hits','notebook_entries') THEN 2 WHEN json_extract(body,'$.table') IN ('saved_items','question_watches') THEN 1 ELSE 0 END,sequence);
             CREATE TABLE IF NOT EXISTS deleted_papers(account TEXT, id TEXT, PRIMARY KEY(account,id));
             CREATE TABLE IF NOT EXISTS retired_files(account TEXT, digest TEXT, PRIMARY KEY(account,digest));
             CREATE TABLE IF NOT EXISTS redacted_events(sequence INTEGER PRIMARY KEY, original_hash TEXT NOT NULL);
@@ -50,7 +53,7 @@ class Store:
 
     def retire(self, account, *rows):
         for row in rows:
-            digest = (row or {}).get("pdf", "")
+            digest = (row or {}).get("pdf") or (row or {}).get("digest","")
             if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
                 self.db.execute("INSERT OR IGNORE INTO retired_files VALUES(?,?)", (account,digest))
 
@@ -60,7 +63,7 @@ class Store:
         with self.db:
             for (digest,) in pending:
                 referenced = self.db.execute("""
-                    SELECT 1 FROM events e WHERE e.account=? AND json_extract(e.body,'$.new.pdf')=?
+                    SELECT 1 FROM events e WHERE e.account=? AND coalesce(json_extract(e.body,'$.new.pdf'),json_extract(e.body,'$.new.digest'))=?
                       AND NOT EXISTS (SELECT 1 FROM events later
                         WHERE later.account=e.account AND json_extract(later.body,'$.table')=json_extract(e.body,'$.table')
                           AND json_extract(later.body,'$.key')=json_extract(e.body,'$.key') AND later.sequence>e.sequence)
@@ -69,11 +72,13 @@ class Store:
                 if not referenced:
                     histories = self.db.execute("""
                         SELECT sequence,body FROM events WHERE account=? AND
-                            (json_extract(body,'$.new.pdf')=? OR json_extract(body,'$.old.pdf')=?)
+                            (coalesce(json_extract(body,'$.new.pdf'),json_extract(body,'$.new.digest'))=? OR coalesce(json_extract(body,'$.old.pdf'),json_extract(body,'$.old.digest'))=?)
                     """, (account,digest,digest)).fetchall()
                     for sequence, body in histories:
                         event = json.loads(body)
                         for field in ("old", "new"):
+                            if (event.get(field) or {}).get("digest") == digest:
+                                event[field] = None
                             if (event.get(field) or {}).get("pdf") == digest:
                                 event[field]["pdf"] = ""
                         self.replace_event(sequence, body, event)
@@ -87,8 +92,8 @@ class Store:
             rows = self.db.execute("""
                 SELECT sequence,body FROM events WHERE account=? AND (
                   (json_extract(body,'$.table')='papers' AND json_extract(body,'$.key')=?)
-                  OR json_extract(body,'$.new.paper')=? OR json_extract(body,'$.old.paper')=?)
-            """, (account,packed,key[0],key[0])).fetchall()
+                  OR json_extract(body,'$.new.paper')=? OR json_extract(body,'$.old.paper')=? OR json_extract(body,'$.new.related')=?)
+            """, (account,packed,key[0],key[0],key[0])).fetchall()
         else:
             rows = self.db.execute("""
                 SELECT sequence,body FROM events WHERE account=? AND json_extract(body,'$.table')=?
@@ -100,7 +105,7 @@ class Store:
             self.retire(account, old, row)
             event["old"] = None
             # A child can have moved to the retained reference during a merge.
-            if table != "papers" or event["table"] == "papers" or (row or {}).get("paper") == key[0]:
+            if table != "papers" or event["table"] == "papers" or (row or {}).get("paper") == key[0] or (row or {}).get("related")==key[0]:
                 event["new"] = None
             self.replace_event(sequence, body, event)
 
@@ -128,14 +133,25 @@ class Store:
         owner = key[0] if table == "papers" else (row or {}).get("paper")
         if table == "saved_items" and (row or {}).get("status") == "imported":
             owner = row.get("library_id")
-        if row is not None and owner and self.db.execute("SELECT 1 FROM deleted_papers WHERE account=? AND id=?", (account,owner)).fetchone():
+        related = (row or {}).get("related") if table == "notebook_entries" else None
+        if row is not None and (owner or related) and self.db.execute(
+            "SELECT 1 FROM deleted_papers WHERE account=? AND id IN (?,?)", (account,owner,related)
+        ).fetchone():
             self.retire(account, row)
             return
+        if table in {"supplements","figure_clips"} and row:
+            digest = row.get("digest","")
+            if not re.fullmatch("[0-9a-f]{64}", digest) or not (folder / digest).is_file():
+                raise ValueError("Upload the supporting PDF first")
+        if table in {"supplements","figure_clips"} and not row:
+            self.retire(account,event.get("old"))
         if table in {"papers","saved_items"} and row and row.get("pdf"):
             digest = row["pdf"]
             if not re.fullmatch("[0-9a-f]{64}", digest) or not (folder / digest).is_file():
                 raise ValueError("Upload the PDF first")
         self.db.execute("INSERT INTO events(account,mutation,body) VALUES(?,?,?)", (account,mutation,body))
+        if table == "saved_items" and (event.get("old") or {}).get("pdf") != (row or {}).get("pdf"):
+            self.retire(account, event.get("old"))
         if row is None and table in {"papers", "saved_items"}:
             if table == "papers":
                 self.db.execute("INSERT OR IGNORE INTO deleted_papers VALUES(?,?)", (account,key[0]))
@@ -145,7 +161,7 @@ class Store:
         last = self.db.execute("SELECT COALESCE(MAX(sequence),0) FROM events WHERE account=?", (account,)).fetchone()[0]
         identity = self.db.execute("SELECT id FROM server").fetchone()[0]
         if op == "hello":
-            return {"server": identity, "account": account, "tail": last, "discovery": True, "trash": True}
+            return {"server": identity, "account": account, "tail": last, "discovery": True, "trash": True, "research": True}
         if payload.get("server") != identity:
             raise ValueError("Server identity changed")
         root = self.root / "files" / account
@@ -196,8 +212,12 @@ class Store:
                 raise ValueError("Backup predates local cursor")
             events = []
             size = 0
-            discovery_only = payload.get("stream") == "discovery"
-            for seq, body in self.db.execute("SELECT sequence,body FROM events WHERE account=? AND (json_extract(body,'$.table') IN ('saved_items','question_watches'))=? AND sequence>? ORDER BY sequence LIMIT 100", (account,discovery_only,after)):
+            stream = payload.get("stream")
+            feed = 2 if stream == "research" else int(stream == "discovery")
+            for seq, body in self.db.execute("""SELECT sequence,body FROM events WHERE account=? AND CASE
+                WHEN json_extract(body,'$.table') IN ('supplements','figure_clips','literature_alerts','alert_hits','notebook_entries') THEN 2
+                WHEN json_extract(body,'$.table') IN ('saved_items','question_watches') THEN 1 ELSE 0 END=?
+                AND sequence>? ORDER BY sequence LIMIT 100""", (account,feed,after)):
                 if events and size + len(body) > 2_000_000:
                     break
                 events.append([seq,json.loads(body)])

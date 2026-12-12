@@ -101,9 +101,9 @@ def pdf_link(name, label):
 
 def paper_title(db, account, digest):
     row = db.execute(
-        """SELECT coalesce(json_extract(body,'$.new.title'),
+        """SELECT coalesce(json_extract(body,'$.new.title'),json_extract(body,'$.new.name'),json_extract(body,'$.new.caption'),
         CASE WHEN json_valid(json_extract(body,'$.new.draft')) THEN json_extract(json_extract(body,'$.new.draft'),'$.title') END)
-        FROM events WHERE account=? AND json_extract(body,'$.new.pdf')=? ORDER BY sequence DESC LIMIT 1""",
+        FROM events WHERE account=? AND coalesce(json_extract(body,'$.new.pdf'),json_extract(body,'$.new.digest'))=? ORDER BY sequence DESC LIMIT 1""",
         (account, digest),
     ).fetchone()
     return str(row[0]) if row and row[0] else ""
@@ -225,7 +225,7 @@ def journal(db, root, account, params):
     folder = blob_dir(root, account)
     records = db.execute(
         """SELECT sequence,json_extract(body,'$.table'),json_extract(body,'$.key'),
-        json_type(body,'$.new'),json_extract(body,'$.new.pdf') FROM events
+        json_type(body,'$.new'),coalesce(json_extract(body,'$.new.pdf'),json_extract(body,'$.new.digest')) FROM events
         WHERE account=? AND sequence<? ORDER BY sequence DESC LIMIT ?""",
         (account, before, PAGE + 1),
     ).fetchall()

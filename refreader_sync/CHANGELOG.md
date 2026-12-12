@@ -1,3 +1,9 @@
+## 0.4.0
+
+- Serve supplementary PDFs, figure clips, research notebook entries and alert subscriptions and history on an independent research stream.
+- Retire rejected captures and removed supporting files when the last owner releases them.
+- Show supplementary filenames and clip captions in the storage inspector.
+
 ## 0.3.3
 
 - Synchronize Trash and remove permanently deleted references and their unshared PDFs.

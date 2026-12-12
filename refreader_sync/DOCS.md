@@ -26,3 +26,7 @@ If verification fails before new writes, stop the repository app, start the loca
 ## Trash
 
 Use current Refreader builds on paired desktops with sync app **0.3.3** or later. Moving a paper to Trash keeps it recoverable. Emptying Trash removes the record from the active sync store on successful sync, retains a minimal deletion marker, and removes files only when no current library reference or Saved item uses them. Existing Home Assistant backup archives keep the data they originally captured.
+
+## Research data
+
+Version 0.4.0 adds a separate sync feed for supplementary PDFs, figure clips, notebook entries and publication alerts. Update the sync app and each desktop to share these records. Updated desktops keep research changes queued while connected to an older server. Include this app in Home Assistant backups. The backup importer checks files referenced by both feeds.
