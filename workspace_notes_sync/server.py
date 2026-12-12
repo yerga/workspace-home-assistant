@@ -41,7 +41,7 @@ NOTE_COLUMN_BLOCKS = (
     'bulletList', 'orderedList', 'taskList', 'toggleHeading', 'table',
     'image', 'attachment', 'noteBookmark', 'liveTaskView', 'livePageView', 'noteSubpage', 'noteColumns',
 )
-BROWSER_READS = {'/api/read': 'read', '/api/state': 'read', '/api/ping': 'ping', '/api/tasks/read': 'tasks_read'}
+BROWSER_READS = {'/api/revisions': 'revisions', '/api/read': 'read', '/api/state': 'read', '/api/ping': 'ping', '/api/tasks/read': 'tasks_read'}
 BROWSER_WRITES = {'/api/write': 'write', '/api/tasks/write': 'tasks_write'}
 WEB_FILES = {
     '/index.html': 'text/html; charset=utf-8',
@@ -574,6 +574,12 @@ class Store:
         user_id(user)
         if action in ('tasks_read', 'tasks_write', 'people_read', 'people_write', 'time_read', 'time_write'):
             return self.execute_tasks(user, action, fields)
+        if action == 'revisions':
+            if fields: reject('Unexpected fields')
+            with self.connect() as db:
+                row = db.execute('SELECT (SELECT revision FROM snapshots WHERE user=?), '
+                                 '(SELECT revision FROM task_snapshots WHERE user=?)', (user,user)).fetchone()
+                return dict(self.identity(user), notes=row[0] or 0, tasks=row[1] or 0)
         if action in ('ping','read'):
             if fields: reject('Unexpected fields')
             if action=='ping': return self.identity(user)

@@ -1,5 +1,10 @@
 # Releases
 
+## 0.9.8
+
+- Refresh Today when the date changes and check for desktop updates when returning to Workspace.
+- Check only library revisions while the app is visible. Open editors and unconfirmed saves stay in place.
+
 ## 0.9.7
 
 - Open Workspace on Today in Tasks. Notes remain available from the navigation.
