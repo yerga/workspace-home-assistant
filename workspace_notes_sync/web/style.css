@@ -688,6 +688,19 @@ main {
   }
 }
 
+.live-tasks, .task-note-links {
+  display: grid;
+  gap: .35rem;
+  margin-block: .6rem;
+}
+.live-tasks button, .task-note-links button {
+  text-align: left;
+  min-height: 2.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.live-tasks small { margin-inline-start: .5rem; opacity: .8; }
+
 .tasks-workspace {
   --tasks-width: 54rem;
   --tasks-nav-height: 4.25rem;

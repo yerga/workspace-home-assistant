@@ -33,6 +33,12 @@ TASK_COLLECTIONS = {
               'timeZone', 'priority', 'recurrence', 'completedAt', 'successorId', 'predecessorId'},
     'comments': {'taskId', 'text'},
 }
+TASK_METADATA = {
+    'taskLinks': {'noteIds'},
+    'projectLinks': {'noteFolderIds', 'timeProjectIds'},
+    'taskFilters': {'title', 'query'},
+    'workspaceViews': {'title', 'layout'},
+}
 RECORD_FIELDS = {'id', 'createdAt', 'updatedAt', 'deletedAt', 'order'}
 NOTE_COLORS = ('gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red')
 NOTE_BACKGROUND_BLOCKS = ('paragraph', 'heading', 'toggleHeadingTitle', 'codeBlock')
@@ -224,22 +230,115 @@ def validate_person(row, active_emails):
                 reject('Invalid person reference identity')
 
 
+def validate_portable_files(links):
+    if not isinstance(links, list) or len(links) > 100:
+        reject('Invalid portable file links')
+    seen = set()
+    for link in links:
+        if not isinstance(link, dict) or set(link) - {'project', 'path', 'page'}:
+            reject('Invalid file link fields')
+        project, path = link.get('project'), link.get('path')
+        if not isinstance(project, str) or not re.fullmatch('[0-9a-f]{64}', project):
+            reject('Invalid anonymous project identifier')
+        if (not isinstance(path, str) or len(path.encode('utf-16-le', errors='surrogatepass')) > 8192
+                or re.search(r'[\\:\x00-\x1f\x7f-\x9f]', path)
+                or (path and any(not part or part.startswith('.') for part in path.split('/')))
+                or (project, path) in seen):
+            reject('Invalid portable file path')
+        if 'page' in link and (type(link['page']) is not int or not 1 <= link['page'] <= 2**53-1):
+            reject('Invalid portable page')
+        seen.add((project, path))
+
+def validate_portable_layout(layout):
+    def route_key(route):
+        if (not isinstance(route, dict) or set(route) - {'module', 'view', 'noteId', 'notesFilter'}
+                or route.get('module') not in ('overview', 'tasks', 'notes', 'calendar', 'email', 'files', 'tracking', 'settings')
+                or route.get('notesFilter', 'all') not in ('all', 'unsorted', 'starred', 'trash')
+                or any(not isinstance(value, str) or len(value) > 200 for value in route.values())):
+            reject('Invalid portable route')
+        if route['module'] == 'tasks':
+            return 'tasks:' + route.get('view', 'today')
+        if route['module'] == 'notes':
+            return 'notes:' + (route.get('noteId') or route.get('notesFilter', 'all'))
+        return route['module']
+
+    if (not isinstance(layout, dict) or set(layout) - {'sidebarCollapsed', 'tabs', 'activeId', 'companion', 'split', 'calendar'}
+            or type(layout.get('sidebarCollapsed')) is not bool or not isinstance(layout.get('tabs'), list)
+            or not 1 <= len(layout['tabs']) <= 60 or not isinstance(layout.get('activeId'), str)
+            or ('split' in layout and integer(layout['split'], 75) < 25)):
+        reject('Invalid portable layout')
+    keys = set()
+    for tab in layout['tabs']:
+        if not isinstance(tab, dict) or set(tab) != {'route', 'pinned'} or type(tab['pinned']) is not bool:
+            reject('Invalid portable tab')
+        keys.add(route_key(tab['route']))
+    if len(keys) != len(layout['tabs']) or layout['activeId'] not in keys:
+        reject('Invalid active tab')
+    if 'companion' in layout:
+        route_key(layout['companion'])
+    if 'calendar' in layout:
+        calendar = layout['calendar']
+        if (not isinstance(calendar, dict) or set(calendar) - {'date', 'view', 'relative'}
+                or type(calendar.get('relative', False)) is not bool or calendar.get('view') not in ('agenda', 'week', 'month')
+                or not isinstance(calendar.get('date'), str) or len(calendar['date']) != 10):
+            reject('Invalid calendar layout')
+        try:
+            datetime.strptime(calendar['date'], '%Y-%m-%d')
+        except ValueError:
+            reject('Invalid calendar date')
+
+
+def validate_filter(query):
+    if (not isinstance(query, dict) or set(query) != {'due', 'labels', 'priorities'}
+            or query['due'] not in ('any', 'overdue', 'today', 'tomorrow', 'this-week', 'next-week', 'no-date')
+            or not isinstance(query['priorities'], list)
+            or any(integer(value, 4) < 1 for value in query['priorities'])
+            or len(set(query['priorities'])) != len(query['priorities'])
+            or not isinstance(query['labels'], list) or len(query['labels']) > 40
+            or any(not isinstance(x, str) or not x or x != x.strip() or len(x) > 64 for x in query['labels'])
+            or len(set(query['labels'])) != len(query['labels'])):
+        reject('Invalid saved task filter')
+
+
 def validate_tasks(records):
-    if not isinstance(records, dict) or records.keys() != TASK_COLLECTIONS.keys():
+    if not isinstance(records, dict) or set(records) not in (set(TASK_COLLECTIONS), set(TASK_COLLECTIONS) | set(TASK_METADATA)):
         reject('Invalid Tasks collections')
     ids = set()
-    if any(not isinstance(rows, list) for rows in records.values()) or sum(map(len, records.values())) > 20000:
+    if (any(not isinstance(rows, list) for rows in records.values())
+            or sum(len(records[kind]) for kind in TASK_COLLECTIONS) > 20000
+            or sum(len(records.get(kind, [])) for kind in TASK_METADATA) > 40000):
         reject('Tasks record limit exceeded')
-    for collection, fields in TASK_COLLECTIONS.items():
+    for collection, fields in (TASK_COLLECTIONS | TASK_METADATA).items():
+        if collection not in records:
+            continue
+        link = collection in ('taskLinks', 'projectLinks')
+        owner_ids = {row['id'] for row in records['tasks' if collection == 'taskLinks' else 'projects']} if link else set()
+        seen = set() if link else ids
         required = fields | RECORD_FIELDS
-        optional = {'parentId', 'pinned'} if collection == 'projects' else {'labels', 'estimateMinutes', 'plannedStart', 'plannedMinutes'} if collection == 'tasks' else set()
+        optional = {'parentId', 'pinned'} if collection == 'projects' else {'labels', 'estimateMinutes', 'plannedStart', 'plannedMinutes', 'portableFiles'} if collection == 'tasks' else set()
         for row in records[collection]:
             if not isinstance(row, dict) or not required <= row.keys() or row.keys() - required - optional:
                 reject('Invalid Tasks record fields')
             ident = uuid(row['id'])
-            if ident in ids:
+            if ident in seen:
                 reject('Duplicate Tasks record')
-            ids.add(ident)
+            seen.add(ident)
+            if link:
+                if ident not in owner_ids or row['deletedAt'] is not None or row['order'] != 0:
+                    reject('Invalid synchronized relationship')
+                for key in fields:
+                    links = row[key]
+                    if not isinstance(links, list) or len(links) > 100 or len({uuid(value) for value in links}) != len(links):
+                        reject('Invalid linked records')
+            if collection in ('taskFilters', 'workspaceViews'):
+                if not isinstance(row['title'], str) or not row['title'].strip() or len(row['title']) > 1000:
+                    reject('Invalid view name')
+                if collection == 'taskFilters':
+                    if row['title'].strip() != row['title']:
+                        reject('Invalid saved filter name')
+                    validate_filter(row['query'])
+                else:
+                    validate_portable_layout(row['layout'])
             if type(row['order']) not in (int, float) or abs(row['order']) > 2**53-1:
                 reject('Invalid Tasks ordering')
             for key in ('createdAt', 'updatedAt', 'deletedAt', 'completedAt'):
@@ -261,6 +360,7 @@ def validate_tasks(records):
             if 'pinned' in row and type(row['pinned']) is not bool:
                 reject('Invalid project pin')
             if collection == 'tasks':
+                validate_portable_files(row.get('portableFiles', []))
                 labels = row.get('labels', [])
                 if not isinstance(labels, list) or len(labels) > 40 or any(not isinstance(x, str) or not x.strip() or x != x.strip() or len(x) > 64 for x in labels) or len(set(labels)) != len(labels):
                     reject('Invalid task labels')
@@ -355,11 +455,12 @@ def validate_snapshot(notes, assets):
         manifest[ident] = item
     by_id = {}
     required = {'id','revision','createdAt','updatedAt','deletedAt','order','title','parentId','content','pinned'}
-    optional = {'kind','icon'}
+    optional = {'kind','icon','portableFiles'}
     refs = set()
     for note in notes:
         if not isinstance(note,dict) or not required <= set(note) or set(note) - required - optional:
             reject('Invalid note shape')
+        validate_portable_files(note.get('portableFiles', []))
         ident = uuid(note['id'])
         if ident in by_id:
             reject('Duplicate note ID')
@@ -568,7 +669,7 @@ class Store:
     def snapshot(self,db,user):
         row=db.execute('SELECT revision,data FROM snapshots WHERE user=?',(user,)).fetchone()
         content=json.loads(zlib.decompress(row['data'])) if row else dict(notes=[],assets=[])
-        return dict(self.identity(user),revision=row['revision'] if row else 0,**content)
+        return dict(self.identity(user),portable_file_links=True,revision=row['revision'] if row else 0,**content)
 
     def execute(self, user, action, fields):
         user_id(user)
@@ -628,7 +729,7 @@ class Store:
         kinds = TASK_COLLECTIONS if area == "tasks" else PERSONAL_FIELDS[area]
         row = db.execute('SELECT revision,data FROM task_snapshots WHERE user=?', (owner,)).fetchone()
         records = json.loads(zlib.decompress(row['data'])) if row else {kind: [] for kind in kinds}
-        return dict(self.identity(user), task_version=1, project_hierarchy=True, task_planning=True, task_time_blocks=True,
+        return dict(self.identity(user), task_version=1, project_hierarchy=True, task_planning=True, task_time_blocks=True, task_metadata=True, portable_file_links=True,
                     revision=row['revision'] if row else 0, records=records)
 
     def execute_tasks(self, user, action, fields):
@@ -655,6 +756,12 @@ class Store:
             current = self.task_snapshot(db, user, area)
             if current['revision'] != revision:
                 raise ApiError(409, 'conflict', 'Tasks changed; read and merge before retrying', current=current)
+            # Old desktop clients POST the four original collections only.
+            # Preserve the new metadata atomically after checking the original
+            # mutation digest, so interrupted legacy writes remain idempotent.
+            if area == 'tasks' and 'taskLinks' in current['records'] and 'taskLinks' not in records:
+                records = {**records, **{key: current['records'][key] for key in TASK_METADATA}}
+                data = validate_tasks(records)
             for kind in current['records']:
                 if not {row['id'] for row in current['records'][kind]} <= {row['id'] for row in records[kind]}:
                     reject('Preserve prior Tasks records as tombstones')

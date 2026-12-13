@@ -1,5 +1,11 @@
 # Releases
 
+## 0.9.9
+
+- Carry optional portable file links between desktops without uploading the files or their local folder paths.
+- Synchronize saved task filters, linked page IDs, project connections, and portable layouts with updated desktops. Existing clients preserve the additional data during edits.
+- Follow a linked task from a note and open the linked page from its task sheet. Embedded task lists show matching tasks in the web reader.
+
 ## 0.9.8
 
 - Refresh Today when the date changes and check for desktop updates when returning to Workspace.
